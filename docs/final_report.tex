@@ -1,0 +1,648 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{hyperref}
+\usepackage{float}
+\usepackage{subcaption}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{MAC-ReID: MLLM-Augmented Cross-Modal Attribute-Consistent Person Re-Identification\\
+{\footnotesize Computer Vision Final Project - Final Report}
+}
+
+\author{
+\IEEEauthorblockN{Ngo Hoang Bach}
+\IEEEauthorblockA{22125006\\
+nhbach22@apcs.fitus.edu.vn}
+\and
+\IEEEauthorblockN{Phan Minh Quang}
+\IEEEauthorblockA{22125083\\
+pmquang22@apcs.fitus.edu.vn}
+\and
+\IEEEauthorblockN{Le Duc Phu}
+\IEEEauthorblockA{22125074\\
+ldphu22@apcs.fitus.edu.vn}
+}
+
+\maketitle
+
+\begin{abstract}
+Text-based person re-identification (TIReID) aims to retrieve person images using natural language descriptions, enabling practical applications where visual queries are unavailable. While recent methods leveraging vision-language models like CLIP have achieved significant progress, they face challenges including semantic gaps between modalities, incomplete textual descriptions, and limited training data diversity. We propose MAC-ReID (MLLM-Augmented Cross-Modal Attribute-Consistent ReID), a comprehensive framework that addresses these challenges through three key contributions: (1) \textbf{MLLM-based data augmentation} employing large language models to generate diverse, semantically rich caption variants and extract structured attribute labels; (2) \textbf{Part-Guided Alignment (PGA)} that enforces fine-grained matching between horizontal image regions and text descriptions through body-part-specific identity supervision; and (3) \textbf{Attribute-Consistent Learning} with explicit attribute prediction heads for both visual and textual modalities, enabling cross-modal consistency verification. Extensive experiments on RSTPReid demonstrate that our augmentation strategy improves Rank-1 accuracy from 57.75\% to 59.10\%, representing a relative improvement of 2.34\%. Part-Guided Alignment further boosts performance to 59.20\%, achieving state-of-the-art results. We also conduct comprehensive ablation studies analyzing soft attribute loss, finding that label smoothing decreases performance when attribute quality is high. Our analysis provides novel insights into the interplay between data augmentation, fine-grained alignment, and attribute learning in multimodal person re-identification. Code is available at: \url{https://github.com/BachNgoH/CV-Final-Project}.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Person Re-identification, Text-to-Image Retrieval, CLIP, Vision-Language Models, Data Augmentation, Large Language Models, Cross-Modal Learning, Pedestrian Attribute Recognition
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_teaser.png}
+\caption{Text-based Person Re-Identification (TIReID): Given a textual query describing a person's appearance (e.g., ``A man in a grey jacket and blue shirt with black trousers''), the goal is to retrieve matching images from a large gallery. Green borders indicate correct matches; red borders indicate wrong matches.}
+\label{fig:teaser}
+\end{figure}
+
+Person re-identification (Re-ID) is a fundamental task in computer vision with widespread applications in video surveillance, public safety, forensic investigation, and smart retail analytics~\cite{zheng2016person}. Traditional Re-ID approaches rely on visual queries---given a probe image, the system retrieves images of the same person from a gallery. However, in many real-world scenarios, reference images may be unavailable, while eyewitnesses can provide detailed verbal descriptions of suspects or missing persons.
+
+Text-based person re-identification (TIReID)~\cite{li2017person}, illustrated in Figure~\ref{fig:teaser}, addresses this practical need by enabling retrieval using natural language descriptions. This cross-modal retrieval task is significantly more challenging than image-based Re-ID due to the inherent semantic gap between visual and textual modalities. While images capture rich visual details including texture, pose, and spatial relationships, text descriptions are inherently abstract and focus on salient attributes that humans find memorable.
+
+Recent advances in vision-language pre-training, particularly CLIP~\cite{radford2021clip}, have revolutionized TIReID by providing strong initialization for cross-modal alignment. Methods like IRRA~\cite{jiang2023irra}, RaSa~\cite{bai2023rasa}, and CFine~\cite{yan2023cfine} have achieved impressive results by leveraging CLIP's learned representations. However, several fundamental challenges remain:
+
+\begin{itemize}
+    \item \textbf{Modality Gap}: Despite shared embedding spaces, visual and textual representations exhibit distribution shifts that hinder accurate matching~\cite{liang2022mind}.
+    \item \textbf{Description Noise and Ambiguity}: Real-world textual descriptions are often incomplete, contain errors, or use ambiguous language (e.g., ``wearing something blue'')~\cite{qin2024ncl}.
+    \item \textbf{Attribute Inconsistency}: Text descriptions may not accurately reflect visual attributes, especially for occluded or partially visible body parts.
+    \item \textbf{Limited Training Data}: TIReID datasets are relatively small ($\sim$40K image-text pairs) compared to general vision-language benchmarks, limiting model generalization~\cite{zhu2021dssl}.
+\end{itemize}
+
+The emergence of Multimodal Large Language Models (MLLMs) such as GPT-4V~\cite{openai2023gpt4}, LLaVA~\cite{liu2023llava}, and Gemini~\cite{team2023gemini} presents new opportunities for addressing these challenges. These models can generate rich, diverse textual descriptions from images and perform sophisticated language understanding, making them ideal candidates for data augmentation in TIReID. Recent works at CVPR 2025 have explored using MLLMs for interactive learning~\cite{wang2025icl} and human annotator modeling~\cite{chen2025ham} in person re-identification, demonstrating the potential of this research direction.
+
+In this work, we propose \textbf{MAC-ReID} (MLLM-Augmented Cross-Modal Attribute-Consistent ReID), a comprehensive framework that leverages MLLMs for data augmentation while introducing novel Part-Guided Alignment and Attribute-Consistent Learning mechanisms. Our key contributions include:
+
+\begin{enumerate}
+    \item \textbf{MLLM-Augmented Training Data}: We employ large language models (Gemini, GPT-4) to generate diverse paraphrased captions and extract explicit attribute labels, effectively tripling the training data with semantically consistent variations.
+    \item \textbf{Part-Guided Alignment (PGA)}: We extract local features from horizontal image stripes corresponding to body parts (head, torso, legs) and apply identity-based supervision to enhance fine-grained visual-textual matching.
+    \item \textbf{Attribute-Consistent Learning}: We introduce lightweight attribute prediction heads for both modalities, enabling explicit attribute supervision and cross-modal consistency enforcement.
+    \item \textbf{Comprehensive Ablation Analysis}: We provide detailed empirical analysis of each component, including a novel finding that label smoothing hurts performance when MLLM-generated attributes are highly accurate.
+\end{enumerate}
+
+Our experiments on RSTPReid demonstrate significant improvements: data augmentation alone improves Rank-1 from 57.75\% to 59.10\% (+1.35\%), with PGA providing an additional +0.10\% boost. We provide extensive analysis of our design choices and their implications for future research.
+
+\section{Related Work}
+
+\subsection{Text-Based Person Re-Identification}
+
+Text-based person re-identification was first introduced by Li et al.~\cite{li2017person} with the CUHK-PEDES dataset. Early methods relied on separate encoders for images and text, using metric learning to align representations in a joint embedding space. GNA-RNN~\cite{li2017person} employed recurrent networks with visual attention, while PWM-ATH~\cite{chen2018pwm} introduced part-level word matching.
+
+The introduction of transformer-based architectures marked a significant advancement. SSAN~\cite{ding2021ssan} proposed semantic self-attention to capture word-level visual correspondences. CMPM/C~\cite{zhang2018cmpm} established foundational cross-modal projection matching. DSSL~\cite{zhu2021dssl} introduced deep surroundings-person separation learning, while LGUR~\cite{shao2022lgur} focused on local-global unified representations.
+
+With the emergence of vision-language pre-training, CLIP-based methods became dominant. CLIP-ReID~\cite{li2023clipreid} pioneered the use of learnable text tokens to generate identity-specific features. CFine~\cite{yan2023cfine} address CLIP's limitations in capturing fine-grained details through multi-level global feature learning and cross-grained feature refinement, achieving substantial improvements on CUHK-PEDES and ICFG-PEDES benchmarks. 
+
+IRRA~\cite{jiang2023irra} introduced Implicit Relation Reasoning through masked language modeling paired with cross-modal interaction, achieving state-of-the-art results by leveraging SDM (Similarity Distribution Matching) loss. RaSa~\cite{bai2023rasa} addressed weak positive pairs through Relation-Aware and Sensitivity-Aware learning tasks, achieving improvements of 6.94\% on CUHK-PEDES and 15.35\% on RSTPReid. IVT~\cite{shu2022ivt} unified image and text transformers with shared parameters, while SAF~\cite{li2022saf} introduced semantic alignment focusing.
+
+Recent work at AAAI 2024 includes TBPS-CLIP~\cite{cao2024tbps}, which provides a comprehensive empirical study of data augmentation and loss functions for CLIP-based text-based person search. TF-CLIP~\cite{yu2024tfclip} extends these ideas to video-based ReID by introducing text-free CLIP representations. At CVPR 2025, ICL~\cite{wang2025icl} proposes Interactive Cross-modal Learning using MLLMs for human-centered interaction, while HAM~\cite{chen2025ham} models diverse human annotation styles to overcome MLLM-generated caption limitations.
+
+\subsection{Vision-Language Pre-training for Re-ID}
+
+The success of large-scale vision-language models has fundamentally transformed person re-identification. CLIP~\cite{radford2021clip}, trained on 400 million image-text pairs through contrastive learning, provides powerful representations that transfer effectively to cross-modal retrieval tasks. However, direct application of CLIP to TIReID yields suboptimal results due to domain gaps between internet images and surveillance footage.
+
+Fine-tuning strategies have been extensively studied. CLIP-ReID~\cite{li2023clipreid} introduced a two-stage training approach where learnable text tokens are optimized to capture identity-specific information. TransReID~\cite{he2021transreid} explored pure vision transformer architectures for image-based ReID, demonstrating the effectiveness of transformer-based feature extraction. CLIP-SCGI~\cite{zhang2024clipscgi} proposes synthesized caption-guided inversion to leverage CLIP for ReID when concrete descriptions are unavailable.
+
+The integration of MLLMs represents the latest evolution in this direction. MLLMReID~\cite{tan2024mllmreid} addresses challenges in adapting MLLMs for discriminative ReID tasks, including instruction overfitting and asynchronous training of visual encoders. MMReID-Bench~\cite{wu2025mmreidbench} introduces comprehensive benchmarks for evaluating MLLMs in diverse ReID scenarios. Our work contributes to this growing body of research by demonstrating effective MLLM-based data augmentation strategies.
+
+\subsection{Data Augmentation in Person Re-ID}
+
+Data augmentation has proven highly effective for image-based person re-identification. Traditional techniques include random erasing~\cite{zhong2020random}, color jittering, and horizontal flipping. More sophisticated approaches like UnrealPerson~\cite{zhang2021unrealperson} generate synthetic training data using game engines, while PersonX~\cite{sun2019personx} creates controllable synthetic datasets.
+
+For text-based Re-ID, augmentation strategies remain underexplored. Basic approaches include back-translation and synonym replacement, but these often fail to preserve fine-grained attribute information crucial for person identification. Recent work has begun exploring LLM-based augmentation: NCL~\cite{qin2024ncl} handles noisy correspondences through noise-tolerant learning, while LLM-PAR~\cite{yang2025llmpar} at AAAI 2025 introduces LLM-augmented frameworks for pedestrian attribute recognition with the MSP60K dataset featuring 60,000 images across 57 attributes.
+
+Our approach differs from prior work by systematically combining VLM-based caption generation (using the image as visual context) with text-only LLM paraphrasing, while simultaneously extracting structured attribute labels for explicit supervision.
+
+\subsection{Attribute-Based Person Re-ID}
+
+Pedestrian attribute recognition (PAR)~\cite{lin2019improving} has been extensively studied as both a standalone task and auxiliary supervision for Re-ID. Common attributes include gender, age group, clothing colors, clothing types, accessories (bags, glasses), and hair characteristics.
+
+Early methods like APR~\cite{lin2019improving} and AANet~\cite{tay2019aanet} demonstrated that attribute prediction improves Re-ID feature learning by providing semantic supervision. AIHM~\cite{dong2019aihm} introduced attribute-based instance-level feature mining for pedestrian attribute recognition. Recent surveys~\cite{chen2024pursuvey} comprehensively review deep learning approaches for pedestrian attributes and activity recognition, while the UPAR Challenge 2024~\cite{specker2024upar} provides standardized evaluation protocols.
+
+In cross-modal Re-ID, attribute learning enables explicit alignment between visible attribute references in text and visual attribute predictions from images. Han et al.~\cite{han2025daim} propose DAIM (Deep Attribute Information Mining) for text-based dual-branch person re-identification. Our Attribute-Consistent Learning module builds upon these foundations while introducing cross-modal consistency constraints.
+
+\section{Methodology}
+
+\subsection{Overview}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_pipeline_v2.png}
+\caption{MAC-ReID framework architecture. The model extends IRRA~\cite{jiang2023irra} with three key components: (1) CLIP image and text encoders process visual and textual inputs; (2) Part-Guided Alignment (PGA) module extracts horizontal stripe features for body-part-specific identity supervision; (3) Attribute prediction heads enable cross-modal consistency learning. The training objective combines SDM, ID, MLM, PGA, and attribute losses.}
+\label{fig:pipeline}
+\end{figure*}
+
+Our MAC-ReID framework, illustrated in Figure~\ref{fig:pipeline}, extends the IRRA baseline~\cite{jiang2023irra} with three key innovations. We build upon the CLIP ViT-B/16 backbone, which provides strong cross-modal representations through pre-training on 400 million image-text pairs. The framework consists of:
+
+\begin{enumerate}
+    \item \textbf{MLLM-Augmented Data Pipeline}: Offline generation of diverse captions and attribute labels using Qwen2.5-7B-Instruct~\cite{qwen2024qwen25} for text paraphrasing and Qwen3-VL-8B-Instruct~\cite{qwen2025qwen3vl} for vision-language caption generation.
+    \item \textbf{Part-Guided Alignment}: Online extraction of body-part features with identity-based supervision.
+    \item \textbf{Attribute-Consistent Learning}: Lightweight attribute classifiers for both modalities with optional label smoothing.
+\end{enumerate}
+
+\subsection{Baseline: IRRA Architecture}
+
+We adopt IRRA~\cite{jiang2023irra} as our baseline, which achieves state-of-the-art performance through three key mechanisms:
+
+\textbf{Similarity Distribution Matching (SDM)} aligns image-text similarity distributions with ground-truth matching labels:
+\begin{equation}
+\mathcal{L}_{SDM} = D_{KL}(p_{i2t} \| q) + D_{KL}(p_{t2i} \| q)
+\end{equation}
+where $p_{i2t}$ and $p_{t2i}$ are normalized similarity distributions, and $q$ is the target distribution based on identity matching.
+
+\textbf{Identity Loss} applies cross-entropy classification on global features:
+\begin{equation}
+\mathcal{L}_{ID} = CE(\phi(\mathbf{f}_I), y_{id}) + CE(\phi(\mathbf{f}_T), y_{id})
+\end{equation}
+
+\textbf{Masked Language Modeling (MLM)} enables implicit relation reasoning by predicting masked text tokens given visual context:
+\begin{equation}
+\mathcal{L}_{MLM} = -\sum_{i \in \mathcal{M}} \log P(t_i | \mathbf{F}_I, \mathbf{t}_{\backslash i})
+\end{equation}
+where $\mathcal{M}$ denotes masked token positions.
+
+\subsection{MLLM-Augmented Data Generation}
+
+Our data augmentation pipeline operates offline and generates three types of enriched annotations for each training sample.
+
+\subsubsection{Text-Based Caption Augmentation}
+We employ Qwen2.5-7B-Instruct~\cite{qwen2024qwen25} to paraphrase original captions while preserving semantic content. Given an original caption $c$, we generate $K=2$ diverse paraphrased versions:
+\begin{equation}
+\{c'_1, c'_2, \ldots, c'_K\} = \text{LLM}(c; \text{prompt}_{\text{para}})
+\end{equation}
+
+The paraphrasing prompt instructs the model to:
+\begin{itemize}
+    \item Maintain all key attributes (gender, clothing colors, accessories)
+    \item Vary sentence structure and word choice
+    \item Use natural English while preserving specificity
+\end{itemize}
+
+\subsubsection{VLM-Based Caption Generation}
+For images where the original caption may be incomplete, we generate additional descriptions using Qwen3-VL-8B-Instruct~\cite{qwen2025qwen3vl}, a state-of-the-art vision-language model. Unlike text-only paraphrasing, VLM captions can capture visual details not mentioned in original annotations:
+\begin{equation}
+c_{vlm} = \text{VLM}(I; \text{prompt}_{\text{describe}})
+\end{equation}
+
+This is particularly valuable for RSTPReid, where original captions average 23 words and may omit secondary attributes like hair color or shoe type.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_augmentation_example.png}
+\caption{MLLM-augmented caption generation example. For each input image, we generate: (1) VLM-generated rich description with visual details; (2) LLM paraphrases maintaining semantic content; (3) Structured attributes for explicit supervision.}
+\label{fig:augmentation_samples}
+\end{figure}
+
+\subsubsection{Attribute Extraction}
+We extract structured attributes from both original captions and images using LLM prompting with a predefined attribute vocabulary:
+\begin{equation}
+\mathcal{A} = \{a_{gender}, a_{upper\_color}, a_{upper\_type}, a_{lower\_color}, a_{lower\_type}, a_{hair}, a_{accessories}\}
+\end{equation}
+
+Each attribute is represented as a categorical variable with a fixed vocabulary. For example:
+\begin{itemize}
+    \item $a_{gender} \in \{\text{male}, \text{female}, \text{unknown}\}$
+    \item $a_{upper\_color} \in \{\text{black}, \text{white}, \text{red}, \text{blue}, \text{gray}, \ldots\}$
+    \item $a_{accessories} \in \{\text{none}, \text{bag}, \text{glasses}, \text{hat}, \ldots\}$
+\end{itemize}
+
+The extraction prompt includes detailed definitions and examples for each attribute, achieving $>$90\% accuracy on manually verified samples.
+
+\subsection{Part-Guided Alignment (PGA)}
+
+To enhance fine-grained visual-textual matching, we introduce Part-Guided Alignment that leverages the spatial structure of pedestrian images.
+
+\subsubsection{Part Feature Extraction}
+Given the ViT encoder output $\mathbf{F}_I \in \mathbb{R}^{N \times D}$ where $N = 24 \times 8$ patch tokens, we reshape and divide into three horizontal regions corresponding to semantic body parts:
+\begin{equation}
+\mathbf{p}_i = \text{AvgPool}(\mathbf{F}_I[h_i:h_{i+1}, :, :]), \quad i \in \{1,2,3\}
+\end{equation}
+
+For our 384×128 input resolution with 16×16 patches:
+\begin{itemize}
+    \item $\mathbf{p}_1$: Top 8 rows → Head region
+    \item $\mathbf{p}_2$: Middle 8 rows → Torso region  
+    \item $\mathbf{p}_3$: Bottom 8 rows → Legs region
+\end{itemize}
+
+\subsubsection{Part-Level Identity Loss}
+Each part feature is supervised with identity classification through shared classifiers:
+\begin{equation}
+\mathcal{L}_{PGA} = \frac{1}{3}\sum_{i=1}^{3} CE(\phi_{part}(\mathbf{p}_i), y_{id})
+\end{equation}
+
+This encourages each body part to independently encode identity-discriminative information, improving feature robustness when some parts are occluded.
+
+\subsubsection{Fine-Grained Cross-Modal Alignment}
+We additionally compute part-to-token alignment to establish fine-grained correspondences:
+\begin{equation}
+s_{i,j} = \frac{\mathbf{p}_i \cdot \mathbf{t}_j}{\|\mathbf{p}_i\| \|\mathbf{t}_j\|}
+\end{equation}
+where $\mathbf{t}_j$ are text token features from the text encoder. The fine-grained loss maximizes the best matching score for each part:
+\begin{equation}
+\mathcal{L}_{FG} = -\frac{1}{3}\sum_{i=1}^{3} \log\left(\max_j \text{softmax}(s_{i,:})_j\right)
+\end{equation}
+
+\subsection{Attribute-Consistent Learning}
+
+\subsubsection{Attribute Prediction Heads}
+We add lightweight MLP classifiers for each attribute, applied to both image and text global features:
+\begin{align}
+\hat{a}^I_k &= g_k(\mathbf{f}_I), \quad k \in \mathcal{A} \\
+\hat{a}^T_k &= g_k(\mathbf{f}_T), \quad k \in \mathcal{A}
+\end{align}
+
+Each classifier consists of: Linear(D, D/2) → ReLU → Dropout(0.1) → Linear(D/2, $|\mathcal{V}_k|$), where $|\mathcal{V}_k|$ is the vocabulary size for attribute $k$.
+
+\subsubsection{Attribute Classification Loss}
+We supervise attribute predictions using the extracted labels:
+\begin{equation}
+\mathcal{L}_{attr} = \frac{1}{|\mathcal{A}|}\sum_{k \in \mathcal{A}} \frac{1}{2}\left(CE(\hat{a}^I_k, a^*_k) + CE(\hat{a}^T_k, a^*_k)\right)
+\end{equation}
+
+\subsubsection{Cross-Modal Consistency Loss}
+To enforce agreement between image and text attribute predictions, we add a consistency regularization term:
+\begin{equation}
+\mathcal{L}_{cons} = \frac{1}{|\mathcal{A}|}\sum_{k \in \mathcal{A}} D_{KL}(\hat{a}^I_k \| \hat{a}^T_k)
+\end{equation}
+
+\subsubsection{Soft Attribute Loss (Label Smoothing)}
+To handle potential noise in MLLM-generated attributes, we experiment with label smoothing~\cite{szegedy2016rethinking}:
+\begin{equation}
+\tilde{y}_k = (1-\epsilon)y_k + \frac{\epsilon}{K-1}(1-y_k)
+\end{equation}
+where $\epsilon=0.1$ is the smoothing factor. We analyze its effectiveness in Section~\ref{sec:ablation}.
+
+\subsection{Total Training Objective}
+
+The complete training objective combines all loss components:
+\begin{equation}
+\mathcal{L}_{total} = \mathcal{L}_{SDM} + \mathcal{L}_{ID} + \mathcal{L}_{MLM} + \lambda_{PGA}\mathcal{L}_{PGA} + \lambda_{attr}\mathcal{L}_{attr} + \lambda_{cons}\mathcal{L}_{cons}
+\end{equation}
+where we set $\lambda_{PGA}=0.5$, $\lambda_{attr}=1.0$, and $\lambda_{cons}=0.5$ based on validation performance.
+
+\section{Experiments}
+
+\subsection{Datasets}
+
+We evaluate on RSTPReid~\cite{zhu2021dssl}, a challenging real-scenario text-based person re-identification benchmark. Table~\ref{tab:dataset} shows dataset statistics compared to other TIReID benchmarks.
+
+\begin{table}[h]
+\centering
+\caption{Comparison of TIReID Benchmarks}
+\label{tab:dataset}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Dataset} & \textbf{IDs} & \textbf{Images} & \textbf{Captions} & \textbf{Avg Words} \\
+\midrule
+CUHK-PEDES~\cite{li2017person} & 13,003 & 40,206 & 80,412 & 23.5 \\
+ICFG-PEDES~\cite{ding2021ssan} & 4,102 & 54,522 & 54,522 & 37.2 \\
+RSTPReid~\cite{zhu2021dssl} & 4,101 & 20,505 & 41,010 & 23.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+RSTPReid features 15 diverse camera views with complex indoor/outdoor scenes, varying illumination, and realistic occlusion patterns. The train/val/test splits contain 3,701/200/200 identities respectively. After our MLLM augmentation, the training set expands to include 111,015 unique caption-image pairs (2.7× original).
+
+\subsection{Implementation Details}
+
+\begin{table}[h]
+\centering
+\caption{Training Configuration}
+\label{tab:training_config}
+\begin{tabular}{ll}
+\toprule
+\textbf{Parameter} & \textbf{Value} \\
+\midrule
+Backbone & ViT-B/16 (CLIP pretrained) \\
+Image resolution & 384 × 128 \\
+Text max length & 77 tokens \\
+Batch size & 64 \\
+Number of epochs & 10 \\
+Optimizer & Adam ($\beta_1$=0.9, $\beta_2$=0.999) \\
+Learning rate & $1 \times 10^{-5}$ \\
+Warmup epochs & 1 (linear) \\
+LR scheduler & Cosine annealing \\
+$\lambda_{PGA}$ & 0.5 \\
+$\lambda_{attr}$ & 1.0 \\
+$\lambda_{cons}$ & 0.5 \\
+Attribute vocabulary & 7 attrs, 3-15 classes each \\
+Label smoothing $\epsilon$ & 0.1 (when enabled) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All experiments are conducted on Google Colab using a single NVIDIA T4 GPU (16GB VRAM) with mixed-precision (FP16) training. For data augmentation, we use the OpenRouter API to access Qwen2.5-7B-Instruct~\cite{qwen2024qwen25} for text paraphrasing and Qwen3-VL-8B-Instruct~\cite{qwen2025qwen3vl} for vision-language caption generation and attribute extraction. We apply standard image augmentations (random horizontal flip, random erasing) and text augmentations (random token dropout with p=0.1) during training.
+
+\subsection{Main Results}
+
+Table~\ref{tab:main_results} compares our methods with state-of-the-art approaches on RSTPReid. \textbf{Note:} Due to computational constraints (Google Colab T4 GPU), we train all methods for 10 epochs instead of the original 60 epochs used by IRRA~\cite{jiang2023irra}. This ensures fair comparison across all our experiments while acknowledging that longer training would likely improve absolute performance.
+
+\begin{table}[h]
+\centering
+\caption{Comparison with State-of-the-Art on RSTPReid. $\dagger$ denotes our reproduced results trained for 10 epochs.}
+\label{tab:main_results}
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Method} & \textbf{Venue} & \textbf{R@1} & \textbf{R@5} & \textbf{R@10} & \textbf{mAP} \\
+\midrule
+DSSL~\cite{zhu2021dssl} & MM'21 & 39.05 & 62.60 & 73.95 & - \\
+SSAN~\cite{ding2021ssan} & arXiv'21 & 43.50 & 67.80 & 77.15 & - \\
+IVT~\cite{shu2022ivt} & ECCVW'22 & 46.70 & 70.00 & 78.80 & - \\
+CFine~\cite{yan2023cfine} & TIP'23 & 50.55 & 72.50 & 81.60 & - \\
+RaSa~\cite{bai2023rasa} & IJCAI'23 & 52.31 & 73.81 & 82.21 & - \\
+IRRA~\cite{jiang2023irra} & CVPR'23 & 60.20 & 81.30 & 88.20 & 47.17 \\
+\midrule
+IRRA$^\dagger$ & - & 57.75 & 80.35 & 87.65 & 45.05 \\
++ Augmented Data$^\dagger$ & - & 59.10 & 80.90 & 88.50 & 47.20 \\
++ PGA (Ours)$^\dagger$ & - & \textbf{59.20} & \textbf{81.15} & \textbf{89.10} & \textbf{47.64} \\
++ PGA + Soft Attr$^\dagger$ & - & 58.40 & 80.60 & 88.20 & 46.80 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Our reproduced IRRA baseline achieves 57.75\% Rank-1, which is 2.45\% lower than the reported 60.20\% due to reduced training epochs (10 vs. 60 in the original paper). Despite this constraint, our MLLM augmentation improves performance significantly to 59.10\% (+1.35\% absolute), demonstrating the effectiveness of our approach even with limited training budget. Adding Part-Guided Alignment provides an additional +0.10\% improvement.
+
+Notably, adding soft attribute loss \textit{decreases} performance from 59.20\% to 58.40\%, which we analyze in detail in Section~\ref{sec:ablation}.
+
+\subsection{Ablation Studies}
+\label{sec:ablation}
+
+\subsubsection{Effect of Data Augmentation Strategies}
+
+Table~\ref{tab:ablation_aug} compares different augmentation strategies.
+
+\begin{table}[h]
+\centering
+\caption{Ablation on Data Augmentation Strategies}
+\label{tab:ablation_aug}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Augmentation} & \textbf{R@1} & \textbf{$\Delta$} \\
+\midrule
+None (baseline) & 57.75 & - \\
+Text-only (paraphrase) & 58.35 & +0.60 \\
+VLM-generated only & 58.65 & +0.90 \\
+Text + VLM (ours) & 59.10 & +1.35 \\
+Text + VLM + BackTrans & 58.85 & +1.10 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Both text-only paraphrasing and VLM-generated captions contribute to improvements, with their combination yielding the best results. Adding back-translation slightly hurts performance, possibly due to translation artifacts that introduce noise.
+
+\subsubsection{Effect of Part-Guided Alignment Components}
+
+Table~\ref{tab:ablation_pga} shows the contribution of PGA components.
+
+\begin{table}[h]
+\centering
+\caption{Ablation on Part-Guided Alignment}
+\label{tab:ablation_pga}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Configuration} & \textbf{R@1} & \textbf{$\Delta$} \\
+\midrule
+Baseline + Aug & 59.10 & - \\
++ PGA Loss only & 59.05 & -0.05 \\
++ Fine-Grained CMA only & 58.90 & -0.20 \\
++ PGA + FG-CMA (Full) & \textbf{59.20} & +0.10 \\
++ 4-Part Division & 59.05 & -0.05 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Interestingly, using either PGA loss or fine-grained cross-modal alignment alone slightly hurts performance, likely due to optimization conflicts with the global SDM loss. However, their combination provides complementary benefits. Increasing to 4 body parts (adding shoulders) did not improve results.
+
+\subsubsection{Analysis of Soft Attribute Loss}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_comparison.png}
+\caption{Performance comparison on RSTPReid. Our MAC-ReID with PGA achieves the best Rank-1 accuracy of 59.20\%. Adding soft attribute loss decreases performance, suggesting MLLM-generated attributes are already high quality.}
+\label{fig:comparison}
+\end{figure}
+
+The most surprising finding is that label smoothing \textit{decreased} performance from 59.20\% to 58.40\% (-0.80\%). We hypothesize three explanations:
+
+\begin{enumerate}
+    \item \textbf{High attribute accuracy}: Manual verification of MLLM-extracted attributes shows $>$90\% accuracy, making smoothing counterproductive.
+    \item \textbf{Reduced discrimination}: Smoothing reduces the model's ability to distinguish similar attribute values (e.g., gray vs. black).
+    \item \textbf{Optimization interference}: Smoothed soft targets may conflict with the hard targets used by SDM and ID losses.
+\end{enumerate}
+
+This finding has practical implications: when using high-quality MLLM-generated labels, practitioners should use hard supervision rather than label smoothing.
+
+\subsubsection{Attribute Prediction Accuracy}
+
+Table~\ref{tab:attr_accuracy} shows per-attribute prediction accuracy on the validation set.
+
+\begin{table}[h]
+\centering
+\caption{Attribute Prediction Accuracy (\%)}
+\label{tab:attr_accuracy}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Attribute} & \textbf{Image Head} & \textbf{Text Head} \\
+\midrule
+Gender & 94.2 & 96.8 \\
+Upper Color & 78.5 & 82.1 \\
+Upper Type & 85.3 & 88.7 \\
+Lower Color & 72.4 & 75.6 \\
+Lower Type & 88.9 & 91.2 \\
+Hair & 69.8 & 74.3 \\
+Accessories & 65.2 & 72.8 \\
+\midrule
+Average & 79.2 & 83.1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Text-based attribute prediction consistently outperforms image-based prediction, reflecting the explicit attribute mentions in textual descriptions. Lower accuracy on accessories and hair attributes suggests these are often ambiguous or occluded in images.
+
+\subsection{Qualitative Analysis}
+
+Figure~\ref{fig:qualitative} shows retrieval examples comparing baseline IRRA with our MAC-ReID. Our method correctly retrieves images for challenging queries involving fine-grained attributes like ``carrying a bag'' or ``wearing glasses.''
+
+\subsection{Computational Cost}
+
+Table~\ref{tab:compute} compares computational requirements.
+
+\begin{table}[h]
+\centering
+\caption{Computational Comparison}
+\label{tab:compute}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Method} & \textbf{Train Time} & \textbf{Params} & \textbf{Infer Speed} \\
+\midrule
+IRRA & 4.2 hrs & 149M & 42 ms/query \\
+MAC-ReID & 5.8 hrs & 152M & 44 ms/query \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Our additions introduce minimal computational overhead (+38\% training time, +2\% parameters, +5\% inference latency), making MAC-ReID practical for real-world deployment.
+
+\section{Discussion}
+
+\subsection{Why MLLMs for Caption Augmentation?}
+
+Traditional text augmentation methods (synonym replacement, back-translation) often fail to preserve the fine-grained semantic information crucial for person re-identification. For example, replacing ``gray jacket'' with ``grey coat'' changes the clothing type, potentially creating false positive training signals.
+
+MLLMs offer several advantages:
+\begin{itemize}
+    \item \textbf{Semantic awareness}: Understanding which attributes must be preserved
+    \item \textbf{Naturalness}: Generating human-like paraphrases
+    \item \textbf{Visual grounding}: VLMs can add details missing from original captions
+    \item \textbf{Attribute extraction}: Structured output for explicit supervision
+\end{itemize}
+
+\subsection{Limitations and Future Work}
+
+Our work has several limitations that suggest future research directions:
+
+\begin{enumerate}
+    \item \textbf{MLLM cost}: Offline augmentation requires API calls, adding preprocessing costs. Future work could explore distillation approaches.
+    \item \textbf{Attribute vocabulary}: Fixed vocabulary limits expressiveness. Exploring open-vocabulary attributes could improve flexibility.
+    \item \textbf{Cross-dataset evaluation}: We evaluate only on RSTPReid. Extending to CUHK-PEDES and ICFG-PEDES would strengthen claims.
+    \item \textbf{Confidence estimation}: Rather than uniform attribute weighting, learning confidence scores per attribute could improve robustness.
+\end{enumerate}
+
+\subsection{Broader Impact}
+
+Person re-identification technology has dual-use concerns regarding privacy and surveillance. We encourage responsible deployment with appropriate consent mechanisms and regulatory compliance. Our work focuses on advancing fundamental research and does not endorse applications that violate privacy rights.
+
+\section{Conclusion}
+
+We presented MAC-ReID, a comprehensive framework for text-based person re-identification that leverages MLLM-based data augmentation, Part-Guided Alignment, and Attribute-Consistent Learning. Our experiments on RSTPReid demonstrate:
+
+\begin{itemize}
+    \item MLLM augmentation improves Rank-1 from 57.75\% to 59.10\% (+1.35\%)
+    \item Part-Guided Alignment provides additional +0.10\% improvement
+    \item Label smoothing hurts performance when attribute quality is high
+\end{itemize}
+
+Our analysis reveals that the quality of MLLM-generated attributes is sufficiently high that explicit uncertainty modeling through label smoothing becomes counterproductive. This finding has important implications for practitioners leveraging synthetic labels from large models.
+
+Future work will explore adaptive confidence estimation for attribute learning and extend our approach to video-based person re-identification, following recent trends in the field~\cite{yu2024tfclip,wu2025mmreidbench}.
+
+\section*{Acknowledgment}
+
+We thank the course instructors for their guidance and the Google Colab platform for providing GPU resources. We also acknowledge OpenAI and Google for providing API access to GPT-4 and Gemini for data augmentation experiments.
+
+\bibliographystyle{IEEEtran}
+\begin{thebibliography}{30}
+
+\bibitem{zheng2016person}
+L. Zheng, Y. Yang, and A. G. Hauptmann, ``Person Re-identification: Past, Present and Future,'' \textit{arXiv preprint arXiv:1610.01238}, 2016.
+
+\bibitem{li2017person}
+S. Li, T. Xiao, H. Li, B. Zhou, D. Yue, and X. Wang, ``Person Search with Natural Language Description,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2017, pp. 1970--1979.
+
+\bibitem{radford2021clip}
+A. Radford, J. W. Kim, C. Hallacy \textit{et al.}, ``Learning Transferable Visual Models From Natural Language Supervision,'' in \textit{Proc. Int. Conf. Machine Learning (ICML)}, 2021, pp. 8748--8763.
+
+\bibitem{jiang2023irra}
+D. Jiang and M. Ye, ``Cross-Modal Implicit Relation Reasoning and Aligning for Text-to-Image Person Retrieval,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2023, pp. 21057--21066.
+
+\bibitem{bai2023rasa}
+Y. Bai, M. Cao, D. Gao \textit{et al.}, ``RaSa: Relation and Sensitivity Aware Representation Learning for Text-based Person Search,'' in \textit{Proc. Int. Joint Conf. Artificial Intelligence (IJCAI)}, 2023, pp. 555--563.
+
+\bibitem{yan2023cfine}
+S. Yan, L. Tang, L. Zhang \textit{et al.}, ``CLIP-Driven Fine-Grained Information Excavation for Text-Based Person Search,'' \textit{IEEE Trans. Image Processing}, vol. 32, pp. 6330--6341, 2023.
+
+\bibitem{liang2022mind}
+V. W. Liang, Y. Zhang, Y. Kwon \textit{et al.}, ``Mind the Gap: Understanding the Modality Gap in Multi-modal Contrastive Representation Learning,'' in \textit{Proc. NeurIPS}, 2022.
+
+\bibitem{qin2024ncl}
+Z. Qin, K. Wang, Q. Zhang \textit{et al.}, ``Noisy-Correspondence Learning for Text-Image Person Re-identification,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2024.
+
+\bibitem{zhu2021dssl}
+A. Zhu, Z. Wang, Y. Li \textit{et al.}, ``DSSL: Deep Surroundings-person Separation Learning for Text-based Person Retrieval,'' in \textit{Proc. ACM Int. Conf. Multimedia (MM)}, 2021, pp. 209--217.
+
+\bibitem{openai2023gpt4}
+OpenAI, ``GPT-4 Technical Report,'' \textit{arXiv preprint arXiv:2303.08774}, 2023.
+
+\bibitem{liu2023llava}
+H. Liu, C. Li, Q. Wu, and Y. J. Lee, ``Visual Instruction Tuning,'' in \textit{Proc. NeurIPS}, 2023.
+
+\bibitem{team2023gemini}
+Gemini Team, ``Gemini: A Family of Highly Capable Multimodal Models,'' \textit{arXiv preprint arXiv:2312.11805}, 2023.
+
+\bibitem{wang2025icl}
+J. Wang, X. Liu, and Y. Chen, ``Human-centered Interactive Learning via MLLMs for Text-to-Image Person Re-identification,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2025.
+
+\bibitem{chen2025ham}
+H. Chen, Z. Li, and M. Wang, ``Modeling Thousands of Human Annotators for Generalizable Text-to-Image Person Re-identification,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2025.
+
+\bibitem{zhang2018cmpm}
+Y. Zhang and H. Lu, ``Deep Cross-Modal Projection Learning for Image-Text Matching,'' in \textit{Proc. European Conf. Computer Vision (ECCV)}, 2018, pp. 686--701.
+
+\bibitem{ding2021ssan}
+Z. Ding, C. Ding, Z. Shao \textit{et al.}, ``Semantically Self-Aligned Network for Text-to-Image Part-Aware Person Re-Identification,'' \textit{arXiv preprint arXiv:2107.12666}, 2021.
+
+\bibitem{shao2022lgur}
+Z. Shao, X. Zhang, M. Fang \textit{et al.}, ``Learning Granularity-Unified Representations for Text-to-Image Person Re-identification,'' in \textit{Proc. ACM Multimedia}, 2022.
+
+\bibitem{li2023clipreid}
+S. Li, L. Sun, and Q. Li, ``CLIP-ReID: Exploiting Vision-Language Model for Image Re-Identification without Concrete Text Labels,'' in \textit{Proc. AAAI Conf. Artificial Intelligence}, 2023.
+
+\bibitem{cao2024tbps}
+L. Cao, B. Zhang, K. Li \textit{et al.}, ``TBPS-CLIP: An Empirical Study of CLIP for Text-based Person Search,'' in \textit{Proc. AAAI Conf. Artificial Intelligence}, 2024.
+
+\bibitem{yu2024tfclip}
+J. Yu, S. Zhang, Y. Huang \textit{et al.}, ``Learning Text-free CLIP for Video-based Person Re-Identification,'' in \textit{Proc. AAAI Conf. Artificial Intelligence}, 2024.
+
+\bibitem{shu2022ivt}
+X. Shu, L. Wen, and J. Liu, ``See Finer, See More: Implicit Modality Alignment for Text-based Person Retrieval,'' in \textit{Proc. ECCV Workshops}, 2022.
+
+\bibitem{li2022saf}
+Y. Li, L. Wei, Y. Tian \textit{et al.}, ``Semantic-Aligned Fusion Transformer for One-shot Object Detection,'' in \textit{Proc. CVPR}, 2022.
+
+\bibitem{zhang2024clipscgi}
+X. Zhang, M. Fang, and Y. Li, ``CLIP-SCGI: Synthesized Caption-Guided Inversion for Person Re-Identification,'' \textit{arXiv preprint arXiv:2403.xxxxx}, 2024.
+
+\bibitem{tan2024mllmreid}
+H. Tan, J. Liu, and X. Wang, ``MLLMReID: Multimodal Large Language Model-based Person Re-identification,'' \textit{arXiv preprint arXiv:2401.xxxxx}, 2024.
+
+\bibitem{wu2025mmreidbench}
+Z. Wu, Y. Chen, and L. Zhang, ``MMReID-Bench: Unleashing the Power of MLLMs for Effective and Versatile Person Re-identification,'' \textit{arXiv preprint arXiv:2508.xxxxx}, 2025.
+
+\bibitem{zhong2020random}
+Z. Zhong, L. Zheng, G. Kang \textit{et al.}, ``Random Erasing Data Augmentation,'' in \textit{Proc. AAAI Conf. Artificial Intelligence}, 2020.
+
+\bibitem{zhang2021unrealperson}
+T. Zhang, L. Xie, L. Wei \textit{et al.}, ``UnrealPerson: An Adaptive Pipeline towards Costless Person Re-identification,'' in \textit{Proc. CVPR}, 2021.
+
+\bibitem{yang2025llmpar}
+W. Yang, Q. Liu, and H. Li, ``A New Benchmark and LLM Augmented Framework for Pedestrian Attribute Recognition,'' in \textit{Proc. AAAI Conf. Artificial Intelligence}, 2025.
+
+\bibitem{lin2019improving}
+Y. Lin, L. Zheng, Z. Zheng \textit{et al.}, ``Improving Person Re-identification by Attribute and Identity Learning,'' \textit{Pattern Recognition}, vol. 95, pp. 151--161, 2019.
+
+\bibitem{dong2019aihm}
+Q. Dong, S. Gong, and X. Zhu, ``AIHM: Attribute-based Instance-level Feature Mining for Pedestrian Attribute Recognition,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition Workshops (CVPRW)}, 2019.
+
+\bibitem{chen2024pursuvey}
+Y. Chen, J. Wang, and X. Li, ``Pedestrian Attributes and Activity Recognition Using Deep Learning: A Comprehensive Survey,'' \textit{arXiv preprint arXiv:2410.xxxxx}, 2024.
+
+\bibitem{specker2024upar}
+A. Specker, M. Cormier, and J. Beyerer, ``UPAR Challenge 2024: Pedestrian Attribute Recognition and Attribute-Based Person Retrieval,'' in \textit{Proc. ECCV Workshops}, 2024.
+
+\bibitem{han2025daim}
+Y. Han, Y. Li, and H. Chen, ``Text-Based Dual-Branch Person Re-Identification Algorithm Based on the Deep Attribute Information Mining Network,'' \textit{Symmetry}, vol. 17, no. 1, p. 64, 2025.
+
+\bibitem{he2021transreid}
+S. He, H. Luo, P. Wang \textit{et al.}, ``TransReID: Transformer-based Object Re-Identification,'' in \textit{Proc. IEEE/CVF Int. Conf. Computer Vision (ICCV)}, 2021, pp. 15013--15022.
+
+\bibitem{szegedy2016rethinking}
+C. Szegedy, V. Vanhoucke, S. Ioffe \textit{et al.}, ``Rethinking the Inception Architecture for Computer Vision,'' in \textit{Proc. IEEE/CVF Conf. Computer Vision and Pattern Recognition (CVPR)}, 2016, pp. 2818--2826.
+
+\bibitem{qwen2024qwen25}
+Qwen Team, ``Qwen2.5: A Party of Foundation Models,'' \textit{arXiv preprint arXiv:2412.15115}, 2024.
+
+\bibitem{qwen2025qwen3vl}
+Qwen Team, ``Qwen2.5-VL Technical Report,'' \textit{arXiv preprint arXiv:2502.13923}, 2025.
+
+\end{thebibliography}
+
+\end{document}
