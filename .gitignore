@@ -39,3 +39,4 @@ output/
 # Misc
 *.log
 *.tmp
+results/

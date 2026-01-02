@@ -154,7 +154,9 @@ class MACReIDPhase12(nn.Module):
     def _set_task(self):
         loss_names = self.args.loss_names
         self.current_task = [l.strip() for l in loss_names.split('+')]
-        print(f'Training MAC-ReID Phase 1+2 with {self.current_task} tasks')
+        # Only print during training, not during inference/loading
+        if hasattr(self.args, 'training') and self.args.training:
+            print(f'Training MAC-ReID Phase 1+2 with {self.current_task} tasks')
 
     def cross_former(self, q, k, v):
         x = self.cross_attn(

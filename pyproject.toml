@@ -1,0 +1,45 @@
+[project]
+name = "mac-reid"
+version = "0.1.0"
+description = "MAC-ReID: MLLM-Augmented Cross-Modal Attribute-Consistent Person Re-Identification"
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = [
+    # Core PyTorch
+    "torch>=1.10.0",
+    "torchvision>=0.11.0",
+    
+    # CLIP and Transformers
+    "transformers>=4.20.0",
+    
+    # Text processing
+    "ftfy>=6.0.0",
+    "regex>=2022.0.0",
+    
+    # Utilities
+    "tqdm>=4.64.0",
+    "yacs>=0.1.8",
+    "prettytable>=3.0.0",
+    "easydict>=1.9",
+    
+    # Data processing
+    "numpy>=1.21.0",
+    "pandas>=1.5.0",
+    "Pillow>=9.0.0",
+    "scipy>=1.9.0",
+    
+    # Visualization
+    "matplotlib>=3.5.0",
+    "plotly>=5.17.0",
+    
+    # Web framework (for demo)
+    "streamlit>=1.28.0",
+    
+    # API and async
+    "aiohttp>=3.8.0",
+    "requests>=2.28.0",
+    
+    # Configuration
+    "python-dotenv>=0.19.0",
+    "pyyaml>=6.0",
+]
